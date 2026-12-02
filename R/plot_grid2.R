@@ -25,32 +25,56 @@
 #' plot_grid2(plotlist = list(p1, p2), type = "rows", relsize = c(2, 1))
 #'
 #' @export
-plot_grid2 <- function(plotlist, type = "cols", relsize = rep(1, length(plotlist))) {
+#'
+library(ggplot2)
+library(grid)
+library(gtable)
+plot_grid2 <- function(plotlist,
+                       type    = "cols",
+                       relsize = rep(1, length(plotlist)),
+                       newpage = FALSE) {
   if (!type %in% c("cols", "rows")) {
     stop("Invalid 'type'. Must be 'cols' or 'rows'.")
   }
-
   if (length(plotlist) != length(relsize)) {
     stop("Length of 'relsize' must match the number of plots in 'plotlist'.")
   }
 
-  # Convert ggplot objects to grobs
   grobs <- lapply(plotlist, ggplotGrob)
 
-  # Adjust widths or heights based on the type
-  if (type == "cols") {
+  if (type == "rows") {
+    # align widths
+    base_widths <- grobs[[1]]$widths
     for (i in seq_along(grobs)) {
-      grobs[[i]]$widths <- grid::unit.pmax(grobs[[i]]$widths, grid::unit(relsize[i], "null"))
+      grobs[[i]]$widths <- base_widths
     }
-    combined_grob <- do.call(cbind, grobs)
-  } else if (type == "rows") {
+    # new container gtable with relative row heights
+    gt <- gtable(
+      widths  = base_widths,
+      heights = unit(relsize, "null")
+    )
+    # add each grob in its own row
     for (i in seq_along(grobs)) {
-      grobs[[i]]$heights <- grid::unit.pmax(grobs[[i]]$heights, grid::unit(relsize[i], "null"))
+      gt <- gtable_add_grob(gt, grobs[[i]], t = i, l = 1, r = ncol(gt))
     }
-    combined_grob <- do.call(rbind, grobs)
+  } else {  # type == "cols"
+    # align heights
+    base_heights <- grobs[[1]]$heights
+    for (i in seq_along(grobs)) {
+      grobs[[i]]$heights <- base_heights
+    }
+    # new container gtable with relative column widths
+    gt <- gtable(
+      widths  = unit(relsize, "null"),
+      heights = base_heights
+    )
+    # add each grob in its own column
+    for (i in seq_along(grobs)) {
+      gt <- gtable_add_grob(gt, grobs[[i]], t = 1, b = nrow(gt), l = i)
+    }
   }
 
-  # Draw the combined grob
-  #grid::grid.newpage()
-  grid::grid.draw(combined_grob)
+  if (newpage) grid.newpage()
+  grid.draw(gt)
+  invisible(gt)
 }

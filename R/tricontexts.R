@@ -15,16 +15,18 @@
 #' @export
 
 tricontexts <- function(sites, fasta, quiet = FALSE) {
-  SBS <- c("A[C>A]A","A[C>A]C","A[C>A]G","A[C>A]T","A[C>G]A","A[C>G]C","A[C>G]G","A[C>G]T","A[C>T]A","A[C>T]C","A[C>T]G","A[C>T]T","A[T>A]A","A[T>A]C","A[T>A]G","A[T>A]T","A[T>C]A","A[T>C]C","A[T>C]G","A[T>C]T","A[T>G]A","A[T>G]C","A[T>G]G","A[T>G]T","C[C>A]A","C[C>A]C","C[C>A]G","C[C>A]T","C[C>G]A","C[C>G]C","C[C>G]G","C[C>G]T","C[C>T]A","C[C>T]C","C[C>T]G","C[C>T]T","C[T>A]A","C[T>A]C","C[T>A]G","C[T>A]T","C[T>C]A","C[T>C]C","C[T>C]G","C[T>C]T","C[T>G]A","C[T>G]C","C[T>G]G","C[T>G]T","G[C>A]A","G[C>A]C","G[C>A]G","G[C>A]T","G[C>G]A","G[C>G]C","G[C>G]G","G[C>G]T","G[C>T]A","G[C>T]C","G[C>T]G","G[C>T]T","G[T>A]A","G[T>A]C","G[T>A]G","G[T>A]T","G[T>C]A","G[T>C]C","G[T>C]G","G[T>C]T","G[T>G]A","G[T>G]C","G[T>G]G","G[T>G]T","T[C>A]A","T[C>A]C","T[C>A]G","T[C>A]T","T[C>G]A","T[C>G]C","T[C>G]G","T[C>G]T","T[C>T]A","T[C>T]C","T[C>T]G","T[C>T]T","T[T>A]A","T[T>A]C","T[T>A]G","T[T>A]T","T[T>C]A","T[T>C]C","T[T>C]G","T[T>C]T","T[T>G]A","T[T>G]C","T[T>G]G","T[T>G]T")
 
-  # Check if all chromosomes in the sites are present in the names of fasta
+  # Build complement lookup once
+  comp_map <- c(A="T", T="A", C="G", G="C")
+
+  # Warn about missing chromosomes
   chroms_not_found <- setdiff(sites[, CHROM], names(fasta))
   if (length(chroms_not_found) > 0) {
     warning("The following chromosomes from 'sites' are not found in the 'fasta': ",
             paste(chroms_not_found, collapse = ", "))
   }
 
-  # Pre-convert chromosomes to strings for fast substring access
+  # Pre-collapse chromosome strings once
   chrom_strings <- list()
   for (chr in unique(sites$CHROM)) {
     if (chr %in% names(fasta)) {
@@ -32,49 +34,68 @@ tricontexts <- function(sites, fasta, quiet = FALSE) {
     }
   }
 
-  # create progress bar
-  if (!quiet) pb <- txtProgressBar(min = 0, max = nrow(sites), style = 3)
+  chrom  <- sites[, CHROM]
+  pos    <- as.integer(sites[, POS])
+  ref    <- sites[, REF]
+  alt    <- sites[, ALT]
+  n      <- length(chrom)
 
-  contexts <- sapply(seq_len(nrow(sites)), function(i) {
-    chr <- sites[i, CHROM]
-    pos <- as.numeric(sites[i, POS])
-    ref <- sites[i, REF]
-    alt <- sites[i, ALT]
+  # Pre-allocate output
+  contexts <- character(n)
 
-    if(nchar(alt) != 1 | nchar(ref) != 1){
-      return(NA)
-    }
+  # Pull upstream and downstream bases per chromosome in one shot
+  up   <- character(n)
+  down <- character(n)
 
-    if(!(chr %in% names(chrom_strings))){
-      return(NA)
-    }
-
+  for (chr in unique(chrom)) {
+    if (!(chr %in% names(chrom_strings))) next
+    idx     <- which(chrom == chr)
     chr_str <- chrom_strings[[chr]]
-    if(pos > nchar(chr_str)){
-      stop(paste("row",i,"POS is larger than chromosome length in fasta"))
-    }
-    up <- substr(chr_str, pos - 1, pos - 1)
-    down <- substr(chr_str, pos + 1, pos + 1)
-    context <- paste0(up,"[",ref,">",alt,"]", down)
-    mutation <- paste0(up,ref,down,">", up,alt,down)
+    chr_len <- nchar(chr_str)
 
-    if(!context %in% SBS){
-      ref <- toupper(comp(ref))
-      alt <- toupper(comp(alt))
-      up_comp <- toupper(comp(up))
-      down_comp <- toupper(comp(down))
-      context <- paste0(down_comp,"[",ref,">",alt,"]", up_comp)
-      mutation <- paste0(down_comp,ref,up_comp,">", down_comp,alt,up_comp)
-    }
+    bad <- pos[idx] > chr_len
+    if (any(bad)) stop("POS exceeds chromosome length for rows: ",
+                       paste(idx[bad], collapse = ", "))
 
-    # update progress bar
-    if (!quiet) setTxtProgressBar(pb, i)
+    # substr is vectorised — extract all positions at once
+    up[idx]   <- substr(rep(chr_str, length(idx)), pos[idx] - 1, pos[idx] - 1)
+    down[idx] <- substr(rep(chr_str, length(idx)), pos[idx] + 1, pos[idx] + 1)
+  }
 
-    return(mutation)
-  })
+  # Identify indels and missing chroms — set to NA
+  bad_mask <- nchar(ref) != 1 | nchar(alt) != 1 | !(chrom %in% names(chrom_strings))
+  contexts[bad_mask] <- NA
 
-  # close progress bar
-  if (!quiet) close(pb)
+  # Build context strings vectorised
+  good <- !bad_mask
+  context_str <- paste0(up[good], "[", ref[good], ">", alt[good], "]", down[good])
+
+  # SBS canonical pyrimidine bases
+  pyrimidine <- ref[good] %in% c("C", "T")
+
+  # For non-pyrimidine, take reverse complement
+  needs_flip <- !pyrimidine
+
+  ref_f  <- ref[good]
+  alt_f  <- alt[good]
+  up_f   <- up[good]
+  down_f <- down[good]
+
+  ref_f[needs_flip]  <- comp_map[ref[good][needs_flip]]
+  alt_f[needs_flip]  <- comp_map[alt[good][needs_flip]]
+  # reverse complement flips up/down
+  new_up             <- comp_map[down_f[needs_flip]]
+  new_down           <- comp_map[up_f[needs_flip]]
+  up_f[needs_flip]   <- new_up
+  down_f[needs_flip] <- new_down
+
+  # After building up_f, ref_f, down_f vectors, before final paste:
+  valid_bases <- c("A","T","C","G")
+  ambig_mask <- !(up_f %in% valid_bases & down_f %in% valid_bases &
+                    ref_f %in% valid_bases & alt_f %in% valid_bases)
+  contexts[good][ambig_mask] <- NA
+
+  contexts[good] <- paste0(up_f, ref_f, down_f, ">", up_f, alt_f, down_f)
 
   return(contexts)
 }

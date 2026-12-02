@@ -26,23 +26,34 @@
 #' @export
 genome_Nmer_frequencies <- function(genome, Nmer, stop = NULL) {
 
-  #stop <- if(is.null(stop)) length(genome[[n]]) else min(stop, length(genome[[n]]))
+  # pre-collapse chromosome strings once
+  chrom_strings <- lapply(names(genome), function(n) {
+    s <- toupper(paste0(genome[[n]], collapse = ""))
+    if (!is.null(stop)) s <- substr(s, 1, stop)
+    s
+  })
+  names(chrom_strings) <- names(genome)
 
-  genome_features <- rbindlist(lapply(names(genome), function(n) {
-    chr <- genome[[n]]
-    out <- data.table(CHROM = n, START = 1, STOP = if(is.null(stop)) length(chr) else stop)
-    return(out)
-  }))
+  # count kmers per chromosome and sum across all
+  motifs <- do.call(paste0, expand.grid(rep(list(c("A","T","C","G")), Nmer)))
 
-  genome_features$ID <- 1:nrow(genome_features)
-  genome_features_trimer <- Nmerfrequency(genome_features, genome, Nmer = Nmer, mode = "counts")
+  counts <- integer(length(motifs))
+  names(counts) <- motifs
 
-  # Assuming Nmerfrequency returns a data.table with N-mer counts, aggregate to get total counts per N-mer
-  genome_features_trimer_total <- rbindlist(lapply(1:length(genome_features_trimer), function(x){
-    data.table(context=names(genome_features_trimer)[x], N=sum(genome_features_trimer[,..x]))
-  }))
-  genome_features_trimer_total<-genome_features_trimer_total[!grepl("ID|N|V|Y|W|R|M|K|S", context)]
-  genome_features_trimer_total$TRI<-genome_features_trimer_total$context
-  genome_features_trimer_total<-head(genome_features_trimer_total, 4^Nmer)
-  return(genome_features_trimer_total)
+  for (chr in names(chrom_strings)) {
+    s   <- chrom_strings[[chr]]
+    len <- nchar(s)
+    if (len < Nmer) next
+
+    starts <- seq_len(len - Nmer + 1)
+    kmers  <- substr(rep(s, length(starts)), starts, starts + Nmer - 1)
+    kmers  <- kmers[!grepl("[^ACGT]", kmers)]  # drop ambiguous
+
+    tab <- tabulate(factor(kmers, levels = motifs), nbins = length(motifs))
+    counts <- counts + tab
+  }
+
+  result <- data.table(context = motifs, N = counts)
+  result$TRI <- result$context
+  return(result)
 }

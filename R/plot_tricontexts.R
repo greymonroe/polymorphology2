@@ -27,9 +27,10 @@ plot_tricontexts <- function(contexts, full = TRUE, trimer_freq=NULL, x_text=T, 
     contexts <- contexts[!is.na(contexts)]
   }
 
-  if(any(grepl("N", contexts))) {
-    warning("N bp found in 'contexts'. These values will be excluded.")
-    contexts <- contexts[!grepl("N", contexts)]
+  non_standard <- grepl("[^ACGT>]", contexts)
+  if(any(non_standard)) {
+    warning(sum(non_standard), " contexts with non-ACGT bases will be excluded.")
+    contexts <- contexts[!non_standard]
   }
 
   strip_colors<-c(`C>A`="cyan3",`C>G`="black",`C>T`="red4",`T>A`="gray",`T>C`="green3",`T>G`="pink3")
@@ -44,7 +45,7 @@ plot_tricontexts <- function(contexts, full = TRUE, trimer_freq=NULL, x_text=T, 
       context_table$N<-context_table$N/context_table$TRI_N
     }
     if(prop){
-      context_table$N<-prop.table(context_table$N)*100
+      context_table$N <- prop.table(ifelse(is.na(context_table$N), 0, context_table$N)) * 100
     }
     plot <- ggplot(context_table, aes(x = context_only, y = N, fill = mut)) +
       geom_bar(stat = "identity", width = 0.5) +
